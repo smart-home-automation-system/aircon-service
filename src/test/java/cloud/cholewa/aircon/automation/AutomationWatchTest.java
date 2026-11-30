@@ -298,9 +298,9 @@ class AutomationWatchTest {
 
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
-        at(NOW.plusMinutes(1)).watchOnce().as(StepVerifier::create).verifyComplete();
+        later(Duration.ofMinutes(1)).watchOnce().as(StepVerifier::create).verifyComplete();
         when(energy.status()).thenReturn(status(BACK, new LoadShedding(false, null)));
-        at(NOW.plusMinutes(2)).watchOnce().as(StepVerifier::create).verifyComplete();
+        later(Duration.ofMinutes(2)).watchOnce().as(StepVerifier::create).verifyComplete();
 
         verify(commands, times(2)).send(140, AutomationWatch.OFF, ChangeSource.GRID_OUTAGE, SHED);
         verify(commands, times(2)).send(144, AutomationWatch.OFF, ChangeSource.GRID_OUTAGE, SHED);
@@ -332,9 +332,9 @@ class AutomationWatchTest {
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
         when(store.of(144)).thenReturn(Optional.of(new UnitState(HEATING, false, NOW, NOW)));
-        at(NOW.plusMinutes(1)).watchOnce().as(StepVerifier::create).verifyComplete();
+        later(Duration.ofMinutes(1)).watchOnce().as(StepVerifier::create).verifyComplete();
         when(store.of(144)).thenReturn(Optional.of(new UnitState(HEATING, true, NOW, null)));
-        at(NOW.plusMinutes(2)).watchOnce().as(StepVerifier::create).verifyComplete();
+        later(Duration.ofMinutes(2)).watchOnce().as(StepVerifier::create).verifyComplete();
 
         verify(commands, never()).send(eq(140L), any(), any(), any());
         verify(commands, times(2)).send(144, AutomationWatch.OFF, ChangeSource.GRID_OUTAGE, SHED);
@@ -368,10 +368,9 @@ class AutomationWatchTest {
     }
 
     //a watch on the same state a while later - the passes of the tests share one clock otherwise
-    private AutomationWatch at(final LocalDateTime time) {
+    private AutomationWatch later(final Duration by) {
         return new AutomationWatch(registry, store, presence, energy, commands, ruleRuns, episodes, state,
-            new EmptyHouseProperties(Duration.ofMinutes(10), List.of("sanctum")),
-            Clock.offset(CLOCK, Duration.between(NOW, time)));
+            new EmptyHouseProperties(Duration.ofMinutes(10), List.of("sanctum")), Clock.offset(CLOCK, by));
     }
 
     private static Mono<EnergyClient.EnergyStatus> status(final GridState grid) {
