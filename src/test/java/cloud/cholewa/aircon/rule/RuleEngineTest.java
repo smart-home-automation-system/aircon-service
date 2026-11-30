@@ -3,7 +3,6 @@ package cloud.cholewa.aircon.rule;
 import cloud.cholewa.aircon.api.model.AirconRule;
 import cloud.cholewa.aircon.api.model.CommandRequest;
 import cloud.cholewa.aircon.automation.AutomationState;
-import cloud.cholewa.aircon.automation.GridState;
 import cloud.cholewa.aircon.automation.RuleCommands;
 import cloud.cholewa.aircon.command.CommandOutcomes;
 import cloud.cholewa.aircon.error.AirconException;
@@ -102,13 +101,13 @@ class RuleEngineTest {
     }
 
     @Test
-    void should_not_cool_while_the_grid_is_lost_or_the_window_holds() {
+    void should_not_cool_while_the_house_is_on_its_battery_or_the_window_holds() {
         room(28.0, NOW.minusMinutes(5));
-        when(automation.grid()).thenReturn(Optional.of(new GridState("lost", NOW.minusMinutes(3))));
+        when(automation.onBattery()).thenReturn(true);
 
         engine.runOnce().as(StepVerifier::create).verifyComplete();
 
-        when(automation.grid()).thenReturn(Optional.empty());
+        when(automation.onBattery()).thenReturn(false);
         when(windows.of("sanctum")).thenReturn(Optional.of(new RoomWindow("open", NOW.minusMinutes(5), true)));
         engine.runOnce().as(StepVerifier::create).verifyComplete();
 

@@ -52,6 +52,8 @@ class AutomationWatchTest {
         false, true, null);
     private static final LocalDateTime WENT = NOW.minusMinutes(15);
     private static final LocalDateTime LOST = NOW.minusMinutes(2);
+    private static final LocalDateTime SHED = NOW.minusMinutes(20);
+    private static final GridState BACK = new GridState("present", NOW.minusMinutes(5));
 
     private final UnitRegistry registry = mock(UnitRegistry.class);
     private final StateStore store = mock(StateStore.class);
@@ -74,7 +76,7 @@ class AutomationWatchTest {
         when(ruleRuns.deleteBefore(any())).thenReturn(Mono.empty());
         when(commands.send(anyLong(), any(), any(), any())).thenReturn(Mono.empty());
         when(presence.residents()).thenReturn(Mono.just(List.of(new ResidentPresence("Krzysztof", true, NOW, NOW))));
-        when(energy.grid()).thenReturn(Mono.just(new GridState("present", NOW.minusDays(3))));
+        when(energy.status()).thenReturn(status(new GridState("present", NOW.minusDays(3))));
     }
 
     //once, sanctum left alone, the episode stored; nothing switched on at the return
@@ -107,7 +109,7 @@ class AutomationWatchTest {
     //a unit that did not take the command is sent it again the next minute, until it took it
     @Test
     void should_send_again_to_a_unit_that_did_not_take_the_command() {
-        when(energy.grid()).thenReturn(Mono.just(new GridState("lost", LOST)));
+        when(energy.status()).thenReturn(status(new GridState("lost", LOST)));
         when(commands.send(eq(140L), any(), any(), any()))
             .thenReturn(Mono.error(AirconException.deviceFailed("Air conditioner 140 did not take the command")),
                 Mono.empty());
@@ -124,7 +126,7 @@ class AutomationWatchTest {
     //a unit that does not answer waits; one switched off by anybody needs nothing more
     @Test
     void should_wait_for_a_unit_that_does_not_answer() {
-        when(energy.grid()).thenReturn(Mono.just(new GridState("lost", LOST)));
+        when(energy.status()).thenReturn(status(new GridState("lost", LOST)));
         when(store.of(140)).thenReturn(Optional.of(new UnitState(COOLING, false, NOW, NOW)));
         when(store.of(144)).thenReturn(Optional.of(new UnitState(COOLING, true, NOW, null)));
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
@@ -164,7 +166,7 @@ class AutomationWatchTest {
     @Test
     void should_switch_off_every_unit_once_for_a_lost_grid() {
         when(store.of(140)).thenReturn(Optional.of(new UnitState(HEATING, true, NOW, null)));
-        when(energy.grid()).thenReturn(Mono.just(new GridState("lost", LOST)));
+        when(energy.status()).thenReturn(status(new GridState("lost", LOST)));
 
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
@@ -178,7 +180,7 @@ class AutomationWatchTest {
     @Test
     void should_store_an_episode_without_a_unit_on() {
         when(store.of(anyLong())).thenReturn(Optional.of(new UnitState(OFF, true, NOW, null)));
-        when(energy.grid()).thenReturn(Mono.just(new GridState("lost", LOST)));
+        when(energy.status()).thenReturn(status(new GridState("lost", LOST)));
 
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
 
@@ -188,7 +190,7 @@ class AutomationWatchTest {
 
     @Test
     void should_not_act_on_a_grid_not_known() {
-        when(energy.grid()).thenReturn(Mono.just(GridState.unknown()));
+        when(energy.status()).thenReturn(status(GridState.unknown()));
 
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
 
@@ -198,7 +200,7 @@ class AutomationWatchTest {
     //the episode acted on before a restart is not acted on again
     @Test
     void should_not_act_twice_on_one_outage_across_a_restart() {
-        when(energy.grid()).thenReturn(Mono.just(new GridState("lost", LOST)));
+        when(energy.status()).thenReturn(status(new GridState("lost", LOST)));
         when(episodes.all()).thenReturn(Flux.just(
             new EpisodeRepository.Acted(ChangeSource.GRID_OUTAGE, new Episode(LOST, NOW.minusMinutes(1)))));
 
@@ -210,7 +212,7 @@ class AutomationWatchTest {
     //the last episodes not read: nothing acts until they are
     @Test
     void should_not_act_before_the_last_episodes_were_read() {
-        when(energy.grid()).thenReturn(Mono.just(new GridState("lost", LOST)));
+        when(energy.status()).thenReturn(status(new GridState("lost", LOST)));
         when(episodes.all()).thenReturn(Flux.error(new IllegalStateException("db")));
 
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
@@ -221,7 +223,7 @@ class AutomationWatchTest {
     //an episode that could not be stored acts all the same
     @Test
     void should_act_when_the_episode_could_not_be_stored() {
-        when(energy.grid()).thenReturn(Mono.just(new GridState("lost", LOST)));
+        when(energy.status()).thenReturn(status(new GridState("lost", LOST)));
         when(episodes.save(any(), any())).thenReturn(Mono.error(new IllegalStateException("db")));
 
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
@@ -231,7 +233,7 @@ class AutomationWatchTest {
 
     @Test
     void should_go_on_with_the_others_when_one_unit_fails() {
-        when(energy.grid()).thenReturn(Mono.just(new GridState("lost", LOST)));
+        when(energy.status()).thenReturn(status(new GridState("lost", LOST)));
         when(commands.send(eq(140L), any(), any(), any()))
             .thenReturn(Mono.error(AirconException.deviceFailed("Air conditioner 140 did not take the command")));
 
@@ -243,7 +245,7 @@ class AutomationWatchTest {
     //a command the rules refuse is not sent again
     @Test
     void should_not_send_again_a_command_the_rules_refuse() {
-        when(energy.grid()).thenReturn(Mono.just(new GridState("lost", LOST)));
+        when(energy.status()).thenReturn(status(new GridState("lost", LOST)));
         when(commands.send(eq(140L), any(), any(), any()))
             .thenReturn(Mono.error(AirconException.invalidCommand("refused")));
 
@@ -271,7 +273,7 @@ class AutomationWatchTest {
     @Test
     void should_answer_what_the_last_pass_knows() {
         houseEmpty();
-        when(energy.grid()).thenReturn(Mono.just(new GridState("lost", LOST)));
+        when(energy.status()).thenReturn(status(new GridState("lost", LOST)));
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
 
         new AutomationService(state).automation().as(StepVerifier::create)
@@ -286,6 +288,97 @@ class AutomationWatchTest {
             .expectNext(new AutomationReply(new AutomationReply.EmptyHouse(null, null, null),
                 new AutomationReply.Grid(null, null)))
             .verifyComplete();
+    }
+
+    //HAS-526: the grid back, the load shedding still on - every unit on is switched off again, whoever switched it on, at
+    //most once a minute; nothing is switched on at its end
+    @Test
+    void should_switch_off_again_the_units_on_during_the_load_shedding_once_a_minute() {
+        when(energy.status()).thenReturn(status(BACK, new LoadShedding(true, SHED)));
+
+        watch.watchOnce().as(StepVerifier::create).verifyComplete();
+        watch.watchOnce().as(StepVerifier::create).verifyComplete();
+        later(Duration.ofMinutes(1)).watchOnce().as(StepVerifier::create).verifyComplete();
+        when(energy.status()).thenReturn(status(BACK, new LoadShedding(false, null)));
+        later(Duration.ofMinutes(2)).watchOnce().as(StepVerifier::create).verifyComplete();
+
+        verify(commands, times(2)).send(140, AutomationWatch.OFF, ChangeSource.GRID_OUTAGE, SHED);
+        verify(commands, times(2)).send(144, AutomationWatch.OFF, ChangeSource.GRID_OUTAGE, SHED);
+        verify(commands, times(4)).send(anyLong(), any(), any(), any());
+        verify(episodes, never()).save(any(), any());
+    }
+
+    //the outage and the load shedding begin together: one off a unit in the pass, the outage's
+    @Test
+    void should_send_one_off_a_pass_with_the_outage() {
+        when(energy.status()).thenReturn(status(new GridState("lost", LOST), new LoadShedding(true, LOST)));
+
+        watch.watchOnce().as(StepVerifier::create).verifyComplete();
+
+        verify(commands, times(1)).send(140, AutomationWatch.OFF, ChangeSource.GRID_OUTAGE, LOST);
+        verify(commands, times(1)).send(144, AutomationWatch.OFF, ChangeSource.GRID_OUTAGE, LOST);
+        verify(episodes).save(ChangeSource.GRID_OUTAGE, new Episode(LOST, NOW));
+    }
+
+    //a unit off or not answering is left; a failed off is sent again the next minute, not before
+    @Test
+    void should_shed_only_units_on_and_answering_and_try_again_next_minute() {
+        when(energy.status()).thenReturn(status(BACK, new LoadShedding(true, SHED)));
+        when(store.of(140)).thenReturn(Optional.of(new UnitState(OFF, true, NOW, null)));
+        when(store.of(144)).thenReturn(Optional.of(new UnitState(HEATING, true, NOW, null)));
+        when(commands.send(eq(144L), any(), any(), any()))
+            .thenReturn(Mono.error(AirconException.deviceFailed("Air conditioner 144 did not take the command")));
+
+        watch.watchOnce().as(StepVerifier::create).verifyComplete();
+        watch.watchOnce().as(StepVerifier::create).verifyComplete();
+        when(store.of(144)).thenReturn(Optional.of(new UnitState(HEATING, false, NOW, NOW)));
+        later(Duration.ofMinutes(1)).watchOnce().as(StepVerifier::create).verifyComplete();
+        when(store.of(144)).thenReturn(Optional.of(new UnitState(HEATING, true, NOW, null)));
+        later(Duration.ofMinutes(2)).watchOnce().as(StepVerifier::create).verifyComplete();
+
+        verify(commands, never()).send(eq(140L), any(), any(), any());
+        verify(commands, times(2)).send(144, AutomationWatch.OFF, ChangeSource.GRID_OUTAGE, SHED);
+    }
+
+    //not known, or energy-service not read at all: nothing is switched, and the house is not held on its battery
+    @Test
+    void should_never_act_on_a_load_shedding_not_known() {
+        when(energy.status()).thenReturn(status(BACK, LoadShedding.unknown()));
+        watch.watchOnce().as(StepVerifier::create).verifyComplete();
+        when(energy.status()).thenReturn(Mono.error(new IllegalStateException("energy-service answered 503")));
+        watch.watchOnce().as(StepVerifier::create).verifyComplete();
+
+        verify(commands, never()).send(anyLong(), any(), any(), any());
+        assertThat(state.onBattery()).isFalse();
+        assertThat(state.holdsTheUnitsOff()).isFalse();
+    }
+
+    //the rules and the window switch nothing on while the load shedding is on, the grid back or not
+    @Test
+    void should_hold_the_units_off_while_the_load_shedding_is_on() {
+        when(energy.status()).thenReturn(status(BACK, new LoadShedding(true, SHED)));
+        watch.watchOnce().as(StepVerifier::create).verifyComplete();
+        assertThat(state.onBattery()).isTrue();
+        assertThat(state.holdsTheUnitsOff()).isTrue();
+
+        when(energy.status()).thenReturn(status(BACK, new LoadShedding(false, null)));
+        watch.watchOnce().as(StepVerifier::create).verifyComplete();
+        assertThat(state.onBattery()).isFalse();
+        assertThat(state.holdsTheUnitsOff()).isFalse();
+    }
+
+    //a watch on the same state a while later - the passes of the tests share one clock otherwise
+    private AutomationWatch later(final Duration by) {
+        return new AutomationWatch(registry, store, presence, energy, commands, ruleRuns, episodes, state,
+            new EmptyHouseProperties(Duration.ofMinutes(10), List.of("sanctum")), Clock.offset(CLOCK, by));
+    }
+
+    private static Mono<EnergyClient.EnergyStatus> status(final GridState grid) {
+        return status(grid, LoadShedding.unknown());
+    }
+
+    private static Mono<EnergyClient.EnergyStatus> status(final GridState grid, final LoadShedding shedding) {
+        return Mono.just(new EnergyClient.EnergyStatus(grid, shedding));
     }
 
     private void houseEmpty() {

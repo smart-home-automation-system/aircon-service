@@ -6,7 +6,8 @@ state, commands and the rules of the house (open windows, 22 °C minimum in cool
 registry and the driver; the state of every unit since HAS-381; the commands and the guard of 22 °C since HAS-382;
 the availability monitor since HAS-383; the open windows since HAS-384; the empty house and a lost grid since HAS-385; the rule per unit since HAS-386; the frost
 protection by schedule since HAS-387; the draw of the plugs and the power cycle since HAS-390; the run hours and the
-filter reminder since HAS-391; the command source `safety` (safety-service at a fire alarm) since HAS-467.
+filter reminder since HAS-391; the command source `safety` (safety-service at a fire alarm) since HAS-467; the units kept off
+during the load shedding of energy-service since HAS-526.
 
 Part of the smart-home-automation-system organization — org-wide conventions, the
 repository map and working rules come from the workspace-level context
@@ -23,10 +24,11 @@ IntelliJ.
   every 5 min, k8s DNS), `heating-service` for the windows of the rooms (`GET /home/heating/rooms` every minute,
   >= 1.20.0, k8s DNS - HAS-384; the temperatures since HAS-386, what the schedules ask for since HAS-387 - >= 1.21.0 for
   sanctum), `presence-service` (`GET /home/presence/residents/presence`) and `energy-service`
-  (`GET /home/energy/status`, >= 0.4.0) every minute for the empty house and the grid (HAS-385), the units themselves
+  (`GET /home/energy/status`, >= 0.4.0; its `shedding` since HAS-526, >= 0.25.0) every minute for the empty house, the grid
+  and the load shedding (HAS-385, HAS-526), the units themselves
   (UDP 7000) and the two plugs that feed them over HTTP (shelly-client, every 30 s - HAS-390).
-- Uses libraries: `cholewa-commons` 1.14.0 (the pooled `ConnectionFactory`, the required
-  properties, the scheduler pool and `ScheduledPass`, the error contract), `smart-home-sdk` 1.24.0
+- Uses libraries: `cholewa-commons` 2.0.0 (the pooled `ConnectionFactory`, the required
+  properties, the scheduler pool and `ScheduledPass`, the error contract), `smart-home-sdk` 1.27.0
   (`DeviceKind.AIR_CONDITIONER`, `GreeBinding`; the registry is read by `?kind=`, so the kinds added since 1.18.0 changed nothing), `shelly-client` 2.7.0 **with its beans on**
   (`Switch.GetStatus` / `Switch.Set` of the indoor plug, `PM1.GetStatus` of the meter of sanctum - HAS-390; pinned by
   `AirconServiceApplicationTest`).
@@ -42,7 +44,8 @@ IntelliJ.
   Actuator `8200`. Needs `database-password` and the other `database-*` values. **The real values
   are the production database** - a migration is rehearsed on a throwaway PostgreSQL, never by a
   local run. A local run also binds the real units the registry names.
-- Spring Boot 4.1.3 (4.2.0 moves RabbitMQ and cholewa-commons 1.14.0 is built on 4.1), logbook 4.2.0; own libraries on the latest releases, as the org rule asks of
+- Spring Boot 4.2.0 with `spring-boot-starter-rabbitmq` and cholewa-commons 2.0.0 (HAS-526 - the RabbitMQ move of Boot 4.2;
+  the service has no copy of `NotificationRabbitConfig` and no exclusion of the old auto-configuration), logbook 4.2.0; own libraries on the latest releases, as the org rule asks of
   every service task.
 
 ## The Gree protocol - the facts the driver is built on
@@ -167,6 +170,17 @@ firmware `362001065279+U-WB05RT13V1.45.bin`, `ver V3.4.M`, mid 10001:
   it ends; the units not yet taken are in memory only. Nothing is switched back on - and `WindowWatch` asks
   `AutomationState.holdsTheUnitsOff()` before a restore: while the house is empty or the grid lost the stop ends as
   `expired`. `GET /automation` answers the state of the last pass.
+  **The load shedding** (HAS-526, epic HAS-520): `shedding` of `GET /home/energy/status` (energy-service >= 0.25.0 - left
+  out there until read after a start, and by an older one: `LoadShedding.unknown()`, **never off**) read in the same call
+  as the grid. While it is `active` - the grid lost, and the 10 minutes energy-service waits for a stable grid after it -
+  every unit found on and answering is switched off again, heat and sanctum included, **whoever switched it on** (unlike an
+  episode), `source=grid-outage`, the `since` of the load shedding as the episode of `aircon_rule_run`; at most once a minute
+  a unit (`AutomationEvaluator.shedsAgain` against `AutomationState.lastOff`, written by every off of the automation - so
+  the outage of the same pass and the shedding never send two). Nothing is stored for it and nothing is switched back on at
+  its end; not known or off switches nothing. `AutomationState.onBattery()` - the grid lost or the load shedding on - holds
+  the rules (no cooling, **and no frost protection of sanctum**: owner 2026-11-30, as during a lost grid since HAS-387)
+  and, through `holdsTheUnitsOff()`, the restore of the window. The plug AC LOFT that feeds the indoor units is never cut
+  (it is not a plug of the load shedding, and this service switches it only by the manual power cycle).
   **`PresenceClient`, `ResidentPresence` and `HouseOccupancy` are the fourth copy** of light, appliance and water - kept by
   the owner's choice (2026-11-07), not a review finding.
 - **`RuleCommands`** (HAS-385): every command the service sends on its own - the window, the empty house, a lost grid, the

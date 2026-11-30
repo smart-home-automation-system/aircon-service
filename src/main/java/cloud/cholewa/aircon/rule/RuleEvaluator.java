@@ -25,8 +25,8 @@ import java.util.Set;
 //left alone. No reading of the room, or the schedule not known (heating-service not read) - nothing.
 //Keep below wins: while it is on and the room is above its threshold, the heating asks for nothing.
 //Never: for a unit not answering or not read, within manualHold of a change a person made (the remote, the dashboard),
-//nor - for the cooling and the heating - while something else holds the unit off (the grid lost, the window of its
-//room); the offs still go. Independent of who is at home
+//nor - for the cooling and the heating - while something else holds the unit off (the grid lost or the load shedding
+//on - HAS-526, the window of its room); the offs still go. Independent of who is at home
 public final class RuleEvaluator {
 
     public enum Action { NONE, COOL, OFF, HEAT, STOP_HEATING }

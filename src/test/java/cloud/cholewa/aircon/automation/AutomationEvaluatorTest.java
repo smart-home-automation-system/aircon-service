@@ -105,6 +105,24 @@ class AutomationEvaluatorTest {
             .isEqualTo(AutomationEvaluator.Pending.WAIT);
     }
 
+    //HAS-526: on and answering, heating included, and not sent an off within the last minute
+    @Test
+    void should_shed_again_a_unit_on_at_most_once_a_minute() {
+        final UnitState heating = new UnitState(on(Mode.HEAT), true, NOW, null);
+
+        assertThat(AutomationEvaluator.shedsAgain(heating, null, NOW)).isTrue();
+        assertThat(AutomationEvaluator.shedsAgain(heating, NOW.minusMinutes(1), NOW)).isTrue();
+        assertThat(AutomationEvaluator.shedsAgain(heating, NOW.minusSeconds(59), NOW)).isFalse();
+        assertThat(AutomationEvaluator.shedsAgain(heating, NOW, NOW)).isFalse();
+    }
+
+    @Test
+    void should_never_shed_a_unit_off_silent_or_not_known() {
+        assertThat(AutomationEvaluator.shedsAgain(new UnitState(off(), true, NOW, null), null, NOW)).isFalse();
+        assertThat(AutomationEvaluator.shedsAgain(new UnitState(on(Mode.COOL), false, NOW, NOW), null, NOW)).isFalse();
+        assertThat(AutomationEvaluator.shedsAgain(null, null, NOW)).isFalse();
+    }
+
     private static boolean emptyDue(final HouseOccupancy house, final LocalDateTime firstSeen, final Episode acted) {
         return AutomationEvaluator.emptyHouseBegins(house, firstSeen, acted, NOW, AFTER);
     }
