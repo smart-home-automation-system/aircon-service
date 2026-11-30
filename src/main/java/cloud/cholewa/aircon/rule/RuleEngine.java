@@ -3,7 +3,6 @@ package cloud.cholewa.aircon.rule;
 import cloud.cholewa.aircon.api.model.AirconRule;
 import cloud.cholewa.aircon.api.model.CommandRequest;
 import cloud.cholewa.aircon.automation.AutomationState;
-import cloud.cholewa.aircon.automation.GridState;
 import cloud.cholewa.aircon.automation.RuleCommands;
 import cloud.cholewa.aircon.command.CommandOutcomes;
 import cloud.cholewa.aircon.registry.AirConditioner;
@@ -102,7 +101,7 @@ public class RuleEngine {
                 .filter(reading -> !reading.updatedAt().isBefore(now.minus(properties.freshFor())))
                 .map(HeatingRoom.Reading::value)
                 .orElse(null);
-            final boolean heldOff = automationState.grid().map(GridState::lost).orElse(false)
+            final boolean heldOff = automationState.onBattery()
                 || windowStates.of(room).map(RoomWindow::holds).orElse(false);
             final Heating heating = roomSchedules.of(room)
                 .map(schedule -> new Heating(schedule.scheduledTemperature()))

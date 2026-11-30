@@ -11,7 +11,7 @@
 
 ![GitHub top language](https://img.shields.io/github/languages/top/smart-home-automation-system/aircon-service?style=plastic)
 ![Java](https://img.shields.io/badge/java-21-yellow?style=plastic)
-![SpringBoot](https://img.shields.io/badge/SpringBoot-4.1.3-blue?style=plastic)
+![SpringBoot](https://img.shields.io/badge/SpringBoot-4.2.0-blue?style=plastic)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=smart-home-automation-system_aircon-service&metric=coverage)](https://sonarcloud.io/summary/new_code?id=smart-home-automation-system_aircon-service)
 [![Lines of Code](https://sonarcloud.io/api/project_badges/measure?project=smart-home-automation-system_aircon-service&metric=ncloc)](https://sonarcloud.io/summary/new_code?id=smart-home-automation-system_aircon-service)
 
@@ -39,7 +39,8 @@ monitor on the technical channel of Discord (HAS-383), and the open windows: a w
 the closed window sets it back (HAS-384), the empty house and a lost grid switch the units off (HAS-385), and a rule per unit keeps its room below a
 temperature (HAS-386) and protects it against frost by the heating schedule of the room (HAS-387), and the draw of
 the two plugs that feed the units with the manual power cycle of the indoor plug (HAS-390), and the run hours of every
-unit with the reminder to clean its filter (HAS-391). The dashboard pages of the units come with HAS-394 and HAS-395.
+unit with the reminder to clean its filter (HAS-391), and the units kept off during the load shedding of
+`energy-service` (HAS-526). The dashboard pages of the units come with HAS-394 and HAS-395.
 
 # The Gree protocol
 
@@ -160,7 +161,7 @@ A room heating-service does not know, `no sensor`, `unknown` or heating-service 
 unit**, and never sets one back - the stop then waits, at most until `restore-within`. A command the unit did not
 take is sent again the next minute; a unit that does not answer is sent nothing until it answers again.
 
-# The empty house and a lost grid
+# The empty house, a lost grid and the load shedding
 
 Every minute (HAS-385) who is at home is read from `presence-service` (`GET /home/presence/residents/presence`) and the
 grid from `energy-service` (`GET /home/energy/status`, >= 0.4.0), both over k8s DNS; a read that fails or is slow is not
@@ -176,6 +177,13 @@ known, and **what is not known never acts**.
   twice (the episode is stored in `aircon_automation_episode` when it begins, a unit on or not); a unit not yet taken
   at a restart is not tried again. **Nothing is switched back on**: the return is the household's - and while the house
   is empty or the grid lost, a closed window does not set a stopped unit back either (its stop ends as `expired`).
+- **The load shedding** (HAS-526, energy-service >= 0.25.0): read with the grid (`shedding` of `GET /home/energy/status`).
+  While it is `active` - the grid lost, and the 10 minutes `energy-service` waits for a stable grid after it - every unit
+  found on and answering is switched off again, **whoever switched it on**, heating and sanctum included, source
+  `grid-outage`, at most once a minute a unit, each command in `aircon_rule_run`. Nothing is switched back on at its
+  end; not known (left out by `energy-service`) switches nothing. While it lasts the rules switch nothing on - neither the
+  cooling nor the frost protection of sanctum - and a closed window sets no unit back. The plug that feeds the indoor
+  units is never cut.
 
 # The rules of the units
 
@@ -190,7 +198,8 @@ nothing.
 - **Never against a person**: within `aircon.rule.manual-hold` (30 min) of a change made with the remote or the dashboard
   (or by `safety` at a fire alarm - this service does not know the alarm, so its off holds like a person's, HAS-467)
   the rule leaves the unit alone; a unit a person switched on is never switched off by it.
-- Not while something else holds the unit off - the grid lost, the window of its room; independent of who is at home.
+- Not while something else holds the unit off - the grid lost or the load shedding on (HAS-526), the window of its room;
+  independent of who is at home.
 - **Heat by schedule is a frost protection** (HAS-387; the comfort is switched on by hand): a thermostat on the reading
   of the room against what the schedule of the room asks for now (`heaters[].scheduledTemperature` of
   `GET /home/heating/rooms`, read with the windows; heating-service >= 1.21.0 keeps it for the radiator of sanctum it no

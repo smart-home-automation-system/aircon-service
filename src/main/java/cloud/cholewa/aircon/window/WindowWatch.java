@@ -219,14 +219,14 @@ public class WindowWatch {
                 failure.getMessage())));
     }
 
-    //nobody at home or the grid lost (HAS-385): the unit is not switched back on - the stop ends as expired, the unit
-    //stays off as the empty house or the outage would have it
+    //nobody at home, the grid lost (HAS-385) or the load shedding on (HAS-526): the unit is not switched back on - the
+    //stop ends as expired, the unit stays off as the empty house, the outage or the load shedding would have it
     private Mono<Void> restoreUnlessHeldOff(final AirConditioner unit, final WindowHold hold, final LocalDateTime now) {
         return Mono.just(hold)
             .filter(ignored -> automationState.holdsTheUnitsOff())
             .flatMap(held -> close(held, HoldOutcome.EXPIRED, now)
                 .doOnSuccess(done -> log.info(
-                    "Air conditioner {} stays off: the windows of {} closed while nobody is at home or the grid is lost",
+                    "Air conditioner {} stays off: the windows of {} closed while nobody is at home or on the battery",
                     unit.id(), unit.room().getValue()))
                 .thenReturn(held))
             .switchIfEmpty(Mono.defer(() -> restore(unit, hold, now).thenReturn(hold)))

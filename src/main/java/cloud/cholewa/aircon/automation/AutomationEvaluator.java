@@ -23,6 +23,8 @@ public final class AutomationEvaluator {
 
     //the modes that cool the house - the empty house leaves heating alone
     static final Set<Mode> COOLING = Set.of(Mode.COOL, Mode.DRY, Mode.FAN, Mode.AUTO);
+    //the load shedding sends a unit an off at most this often (HAS-526)
+    static final Duration SHED_AGAIN_AFTER = Duration.ofMinutes(1);
 
     private AutomationEvaluator() {
     }
@@ -85,5 +87,12 @@ public final class AutomationEvaluator {
             return Pending.DONE;
         }
         return Boolean.FALSE.equals(state.reachable()) ? Pending.WAIT : Pending.SEND;
+    }
+
+    //HAS-526: while the load shedding is on, a unit found on and answering is switched off again - whoever switched it on,
+    //unlike an episode - but not within a minute of the last off the automation sent it (the outage of the same pass, or
+    //the previous pass)
+    public static boolean shedsAgain(final UnitState state, final LocalDateTime lastOff, final LocalDateTime now) {
+        return pending(state) == Pending.SEND && (lastOff == null || !lastOff.isAfter(now.minus(SHED_AGAIN_AFTER)));
     }
 }

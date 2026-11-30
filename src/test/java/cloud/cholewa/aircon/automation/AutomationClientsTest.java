@@ -59,13 +59,15 @@ class AutomationClientsTest {
     }
 
     @Test
-    void should_read_the_grid_and_nothing_else() throws InterruptedException {
+    void should_read_the_grid_and_the_load_shedding_and_nothing_else() throws InterruptedException {
         server.enqueue(json("""
-            {"sources":[{"source":"meter","reachable":true}],"grid":{"state":"lost","since":"2026-11-07T19:58:00"}}
+            {"sources":[{"source":"meter","reachable":true}],"grid":{"state":"lost","since":"2026-11-07T19:58:00"},
+             "inverter":{"workMode":"self use"},"shedding":{"active":true,"since":"2026-11-07T19:58:30"}}
             """));
 
-        energy.grid().as(StepVerifier::create)
-            .expectNext(new GridState("lost", LocalDateTime.of(2026, 11, 7, 19, 58)))
+        energy.status().as(StepVerifier::create)
+            .expectNext(new EnergyClient.EnergyStatus(new GridState("lost", LocalDateTime.of(2026, 11, 7, 19, 58)),
+                new LoadShedding(true, LocalDateTime.of(2026, 11, 7, 19, 58, 30))))
             .verifyComplete();
         assertThat(server.takeRequest().getUrl().encodedPath()).isEqualTo("/home/energy/status");
     }
@@ -75,11 +77,33 @@ class AutomationClientsTest {
     void should_read_a_grid_not_known() {
         server.enqueue(json("{\"grid\":{\"state\":null}}"));
 
-        energy.grid().as(StepVerifier::create)
-            .assertNext(grid -> {
-                assertThat(grid.lost()).isFalse();
-                assertThat(grid.present()).isFalse();
+        energy.status().as(StepVerifier::create)
+            .assertNext(status -> {
+                assertThat(status.grid().lost()).isFalse();
+                assertThat(status.grid().present()).isFalse();
             })
+            .verifyComplete();
+    }
+
+    //HAS-526: an energy-service that does not answer the load shedding yet (after a start, or older than 0.25.0) - not
+    //known, never off; one over - off, with its endsAt left unread
+    @Test
+    void should_read_a_load_shedding_not_known_and_one_off() {
+        server.enqueue(json("""
+            {"grid":{"state":"present","since":"2026-11-07T19:58:00"}}
+            """));
+        server.enqueue(json("""
+            {"grid":{"state":"present","since":"2026-11-07T19:58:00"},"shedding":{"active":false}}
+            """));
+
+        energy.status().as(StepVerifier::create)
+            .assertNext(status -> {
+                assertThat(status.shedding()).isEqualTo(LoadShedding.unknown());
+                assertThat(status.shedding().on()).isFalse();
+            })
+            .verifyComplete();
+        energy.status().as(StepVerifier::create)
+            .assertNext(status -> assertThat(status.shedding()).isEqualTo(new LoadShedding(false, null)))
             .verifyComplete();
     }
 
@@ -88,8 +112,8 @@ class AutomationClientsTest {
         server.enqueue(json("{\"sources\":[]}"));
         server.enqueue(new MockResponse.Builder().code(500).build());
 
-        energy.grid().as(StepVerifier::create).expectError().verify();
-        energy.grid().as(StepVerifier::create).expectError().verify();
+        energy.status().as(StepVerifier::create).expectError().verify();
+        energy.status().as(StepVerifier::create).expectError().verify();
     }
 
     private static MockResponse json(final String body) {
