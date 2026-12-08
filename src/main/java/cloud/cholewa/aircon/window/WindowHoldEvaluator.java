@@ -19,7 +19,8 @@ import java.util.Set;
 //  stop - it is stopped again once it answers (a unit that does not answer is not sent a command every minute); the
 //  windows of the room closed within restore-within of the stop set it back, later the stop expires and the unit stays
 //  off; a window not known (heating-service silent, a sensor unknown, an opening not held yet) waits, but never beyond
-//  restore-within
+//  restore-within.
+//What a new stop keeps of who had the unit (HAS-587) is decided here too - sourceBefore
 public final class WindowHoldEvaluator {
 
     public enum Action { NONE, HOLD, STOP_AGAIN, RESTORE, EXPIRE, CANCEL }
@@ -63,6 +64,19 @@ public final class WindowHoldEvaluator {
             return Action.EXPIRE;
         }
         return window != null && window.closed() ? Action.RESTORE : Action.NONE;
+    }
+
+    //who has the unit a window stops now (HAS-587): the source of its last change - not known is nobody's (FIRST_READ,
+    //as the start of the history); the window setting back an earlier stop hands on the source that stop kept, never
+    //WINDOW itself (null when it kept none - a row before V11, or no stop left: read as the rule's, as before)
+    public static ChangeSource sourceBefore(final Change lastChange, final WindowHold latest) {
+        if (lastChange == null) {
+            return ChangeSource.FIRST_READ;
+        }
+        if (lastChange.source() != ChangeSource.WINDOW) {
+            return lastChange.source();
+        }
+        return latest == null ? null : latest.sourceBefore();
     }
 
     static boolean changedByAPerson(final Change lastChange, final LocalDateTime heldSince) {

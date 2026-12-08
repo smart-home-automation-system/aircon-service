@@ -17,7 +17,10 @@ import cloud.cholewa.aircon.unit.UnitStatus;
 import cloud.cholewa.aircon.window.HeatingRoom;
 import cloud.cholewa.aircon.window.RoomSchedules;
 import cloud.cholewa.aircon.window.RoomTemperatures;
+import cloud.cholewa.aircon.window.HoldOutcome;
 import cloud.cholewa.aircon.window.RoomWindow;
+import cloud.cholewa.aircon.window.WindowHold;
+import cloud.cholewa.aircon.window.WindowHoldRepository;
 import cloud.cholewa.aircon.window.WindowStates;
 import cloud.cholewa.home.model.RoomName;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,6 +64,7 @@ class RuleEngineTest {
         null);
 
     private final RuleRepository repository = mock(RuleRepository.class);
+    private final WindowHoldRepository windowHolds = mock(WindowHoldRepository.class);
     private final UnitRegistry registry = mock(UnitRegistry.class);
     private final StateStore store = mock(StateStore.class);
     private final RoomTemperatures temperatures = mock(RoomTemperatures.class);
@@ -69,14 +73,15 @@ class RuleEngineTest {
     private final AutomationState automation = mock(AutomationState.class);
     private final RuleCommands commands = mock(RuleCommands.class);
     private final CommandOutcomes outcomes = new CommandOutcomes();
-    private final RuleEngine engine = new RuleEngine(repository, registry, store, temperatures, schedules, windows,
-        automation, commands, outcomes, new RuleProperties(Duration.ofMinutes(30), Duration.ofHours(3),
+    private final RuleEngine engine = new RuleEngine(repository, windowHolds, registry, store, temperatures, schedules,
+        windows, automation, commands, outcomes, new RuleProperties(Duration.ofMinutes(30), Duration.ofHours(3),
             Duration.ofMinutes(30), Duration.ofMinutes(10)), CLOCK);
 
     @BeforeEach
     void setUp() {
         when(registry.current()).thenReturn(Optional.of(List.of(OFFICE, SANCTUM)));
         when(repository.findAll()).thenReturn(Flux.just(RULE));
+        when(windowHolds.latest()).thenReturn(Flux.empty());
         when(store.of(144)).thenReturn(Optional.of(new UnitState(OFF, true, NOW, null)));
         when(commands.send(anyLong(), any(), any(), any())).thenReturn(Mono.empty());
     }
@@ -204,6 +209,39 @@ class RuleEngineTest {
         verify(commands).send(144, COOL, ChangeSource.RULE, null);
     }
 
+    //HAS-587: the heating a person switched on, stopped by the door of sanctum and set back, is not switched off by the
+    //frost protection; the same restore of a heating the rule switched on is - by the latest stop of the unit
+    @Test
+    void should_hand_a_unit_the_window_set_back_to_whoever_had_it() {
+        heatBySchedule();
+        room(12.0, NOW.minusMinutes(1));
+        when(schedules.of("sanctum")).thenReturn(Optional.of(new RoomSchedules.Schedule(9.0)));
+        when(store.of(144)).thenReturn(Optional.of(new UnitState(new UnitStatus(true, Mode.HEAT, 21, 15, FanSpeed.AUTO,
+            0, 0, false, false, false, true, null), true, NOW, null)));
+        when(store.lastChange(144)).thenReturn(Optional.of(new StateStore.Change(ChangeSource.WINDOW,
+            NOW.minusMinutes(31))));
+        when(windowHolds.latest()).thenReturn(Flux.just(restored(140, ChangeSource.RULE),
+            restored(144, ChangeSource.DASHBOARD)));
+
+        engine.runOnce().as(StepVerifier::create).verifyComplete();
+        verify(commands, never()).send(anyLong(), any(), any(), any());
+
+        when(windowHolds.latest()).thenReturn(Flux.just(restored(144, ChangeSource.RULE)));
+        engine.runOnce().as(StepVerifier::create).verifyComplete();
+        verify(commands).send(144, RuleEngine.off(), ChangeSource.RULE, null);
+    }
+
+    //the latest stops not read: the pass fails as a whole, nothing is sent, the next minute judges again
+    @Test
+    void should_send_nothing_when_the_stops_cannot_be_read() {
+        room(27.0, NOW.minusMinutes(5));
+        when(windowHolds.latest()).thenReturn(Flux.error(new IllegalStateException("db")));
+
+        engine.runOnce().as(StepVerifier::create).verifyComplete();
+
+        verify(commands, never()).send(anyLong(), any(), any(), any());
+    }
+
     @Test
     void should_wait_for_the_registry() {
         when(registry.current()).thenReturn(Optional.empty());
@@ -211,6 +249,11 @@ class RuleEngineTest {
         engine.runOnce().as(StepVerifier::create).verifyComplete();
 
         verify(repository, never()).findAll();
+    }
+
+    private static WindowHold restored(final long unitId, final ChangeSource before) {
+        return new WindowHold(7L, unitId, NOW.minusMinutes(70), NOW.minusMinutes(60), OFF, before, NOW.minusMinutes(31),
+            HoldOutcome.RESTORED);
     }
 
     private void heatBySchedule() {

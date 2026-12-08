@@ -131,17 +131,45 @@ class WindowHoldEvaluatorTest {
             .isEqualTo(Action.RESTORE);
     }
 
+    //HAS-587: a stop keeps who had the unit - the source of its last change
+    @ParameterizedTest
+    @EnumSource(value = ChangeSource.class, names = "WINDOW", mode = EnumSource.Mode.EXCLUDE)
+    void should_keep_the_source_of_the_last_change_at_a_stop(final ChangeSource source) {
+        assertThat(WindowHoldEvaluator.sourceBefore(new Change(source, NOW.minusHours(1)), null)).isEqualTo(source);
+        assertThat(WindowHoldEvaluator.sourceBefore(new Change(source, NOW.minusHours(1)), closed(OPENED,
+            HoldOutcome.RESTORED))).as("an earlier stop is not asked").isEqualTo(source);
+    }
+
+    //HAS-587, edge 2: the last change not known is nobody's - kept as first-read, never as the rule's (null)
+    @Test
+    void should_keep_first_read_for_a_last_change_not_known() {
+        assertThat(WindowHoldEvaluator.sourceBefore(null, null)).isEqualTo(ChangeSource.FIRST_READ);
+    }
+
+    //HAS-587, edge 1: a second stop of a unit the window set back carries on what the stop before kept, never window
+    @Test
+    void should_carry_on_the_source_of_the_stop_before_at_a_second_stop() {
+        final Change restore = windowChange(NOW.minusMinutes(20));
+
+        assertThat(WindowHoldEvaluator.sourceBefore(restore, closed(OPENED, HoldOutcome.RESTORED)))
+            .isEqualTo(ChangeSource.DASHBOARD);
+        assertThat(WindowHoldEvaluator.sourceBefore(restore, new WindowHold(1L, 140, OPENED, NOW.minusMinutes(30),
+            COOLING, null, NOW.minusMinutes(20), HoldOutcome.RESTORED))).as("a stop kept before V11").isNull();
+        assertThat(WindowHoldEvaluator.sourceBefore(restore, null)).as("no stop kept").isNull();
+    }
+
     private static Action decide(final RoomWindow window, final UnitStatus status, final WindowHold latest,
                                  final Change change) {
         return WindowHoldEvaluator.decide(window, new WindowHoldEvaluator.Unit(status, true), latest, change, NOW, WITHIN);
     }
 
     private static WindowHold open(final LocalDateTime heldSince) {
-        return new WindowHold(1L, 140, OPENED, heldSince, COOLING, null, null);
+        return new WindowHold(1L, 140, OPENED, heldSince, COOLING, ChangeSource.DASHBOARD, null, null);
     }
 
     private static WindowHold closed(final LocalDateTime openSince, final HoldOutcome outcome) {
-        return new WindowHold(1L, 140, openSince, NOW.minusMinutes(1), COOLING, NOW.minusSeconds(30), outcome);
+        return new WindowHold(1L, 140, openSince, NOW.minusMinutes(1), COOLING, ChangeSource.DASHBOARD,
+            NOW.minusSeconds(30), outcome);
     }
 
     private static Change windowChange(final LocalDateTime at) {

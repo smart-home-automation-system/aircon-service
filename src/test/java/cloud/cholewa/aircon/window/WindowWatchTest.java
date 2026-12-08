@@ -69,7 +69,7 @@ class WindowWatchTest {
     void setUp() {
         when(registry.current()).thenReturn(Optional.of(List.of(OFFICE)));
         when(repository.latest()).thenReturn(Flux.empty());
-        when(repository.insert(anyLong(), any(), any(), any())).thenReturn(Mono.empty());
+        when(repository.insert(anyLong(), any(), any(), any(), any())).thenReturn(Mono.empty());
         when(repository.close(anyLong(), any(), any())).thenReturn(Mono.empty());
         when(repository.deleteClosedBefore(any())).thenReturn(Mono.empty());
         when(commands.send(anyLong(), any(), any(), any())).thenReturn(Mono.empty());
@@ -84,10 +84,36 @@ class WindowWatchTest {
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
 
         final var order = inOrder(repository, commands);
-        order.verify(repository).insert(140, OPENED, NOW, COOLING);
+        order.verify(repository).insert(140, OPENED, NOW, COOLING, ChangeSource.FIRST_READ);
         order.verify(commands).send(140, WindowWatch.OFF, ChangeSource.WINDOW, NOW);
         assertThat(windowStates.restoreUntil(140)).contains(NOW.plus(WITHIN));
         assertThat(windowStates.of("office")).contains(new RoomWindow("open", OPENED, true));
+    }
+
+    //HAS-587: the stop keeps who had the unit - a person who switched it on from the dashboard
+    @Test
+    void should_keep_who_had_the_unit_in_the_stop() {
+        rooms(new HeatingRoom("office", new RoomWindow("open", OPENED, true)));
+        when(store.of(140)).thenReturn(Optional.of(new UnitState(COOLING, true, NOW, null)));
+        when(store.lastChange(140)).thenReturn(Optional.of(new Change(ChangeSource.DASHBOARD, NOW.minusHours(1))));
+
+        watch.watchOnce().as(StepVerifier::create).verifyComplete();
+
+        verify(repository).insert(140, OPENED, NOW, COOLING, ChangeSource.DASHBOARD);
+    }
+
+    //HAS-587, edge 1: a second opening of a unit the window set back keeps who had it before the first stop
+    @Test
+    void should_carry_on_who_had_the_unit_at_a_second_stop() {
+        rooms(new HeatingRoom("office", new RoomWindow("open", OPENED, true)));
+        when(store.of(140)).thenReturn(Optional.of(new UnitState(COOLING, true, NOW, null)));
+        when(store.lastChange(140)).thenReturn(Optional.of(new Change(ChangeSource.WINDOW, NOW.minusMinutes(20))));
+        when(repository.latest()).thenReturn(Flux.just(new WindowHold(7L, 140, NOW.minusMinutes(50),
+            NOW.minusMinutes(45), COOLING, ChangeSource.REMOTE, NOW.minusMinutes(20), HoldOutcome.RESTORED)));
+
+        watch.watchOnce().as(StepVerifier::create).verifyComplete();
+
+        verify(repository).insert(140, OPENED, NOW, COOLING, ChangeSource.REMOTE);
     }
 
     //a command that failed is tried again next minute - the stop stays
@@ -100,7 +126,7 @@ class WindowWatchTest {
 
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
 
-        verify(repository).insert(140, OPENED, NOW, COOLING);
+        verify(repository).insert(140, OPENED, NOW, COOLING, ChangeSource.FIRST_READ);
         verify(repository, never()).close(anyLong(), any(), any());
     }
 
@@ -208,7 +234,7 @@ class WindowWatchTest {
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
 
         verify(commands, never()).send(anyLong(), any(), any(), any());
-        verify(repository, never()).insert(anyLong(), any(), any(), any());
+        verify(repository, never()).insert(anyLong(), any(), any(), any(), any());
     }
 
     //one unit that fails neither stops nor cuts the others
@@ -218,7 +244,8 @@ class WindowWatchTest {
         rooms(new HeatingRoom("office", new RoomWindow("open", OPENED, true)),
             new HeatingRoom("livia", new RoomWindow("open", OPENED, true)));
         when(store.of(anyLong())).thenReturn(Optional.of(new UnitState(COOLING, true, NOW, null)));
-        when(repository.insert(eq(140L), any(), any(), any())).thenReturn(Mono.error(new IllegalStateException("db")));
+        when(repository.insert(eq(140L), any(), any(), any(), any()))
+            .thenReturn(Mono.error(new IllegalStateException("db")));
 
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
 
@@ -247,7 +274,8 @@ class WindowWatchTest {
 
         watch.watchOnce().as(StepVerifier::create).verifyComplete();
 
-        verify(repository).insert(140, LocalDateTime.of(2026, 11, 7, 18, 26, 0, 123456000), NOW, COOLING);
+        verify(repository).insert(140, LocalDateTime.of(2026, 11, 7, 18, 26, 0, 123456000), NOW, COOLING,
+            ChangeSource.FIRST_READ);
     }
 
     //the stops that ended more than 90 days ago are deleted with every pass, a failure changes nothing else
@@ -319,6 +347,6 @@ class WindowWatchTest {
     }
 
     private static WindowHold open(final LocalDateTime heldSince) {
-        return new WindowHold(7L, 140, OPENED, heldSince, COOLING, null, null);
+        return new WindowHold(7L, 140, OPENED, heldSince, COOLING, ChangeSource.DASHBOARD, null, null);
     }
 }
