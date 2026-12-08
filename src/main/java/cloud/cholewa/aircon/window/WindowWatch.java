@@ -37,11 +37,11 @@ import java.util.stream.Collectors;
 //An open window stops the unit of its room (HAS-384). Every minute the rooms of heating-service are read - its window
 //rule, the one that holds the heaters - and every unit of the registry is judged by WindowHoldEvaluator against its last
 //stop in aircon_window_hold: a unit on in a room whose window holds is switched off (source window), what it was doing
-//kept in a new row first; the windows closed within restore-within set it back as it was (source window), later it
-//stays off; a change of the remote or the dashboard while it is held gives the restore up. A room heating-service does
-//not answer, a window unknown or no sensor never stops a unit; a failed read of heating-service stops nothing and sets
-//nothing back (a WARN at the first failure, an INFO when it answers again). Every unit is judged apart: one that fails
-//neither stops nor cuts the others
+//and who had it (HAS-587) kept in a new row first; the windows closed within restore-within set it back as it was
+//(source window), later it stays off; a change of the remote or the dashboard while it is held gives the restore up. A
+//room heating-service does not answer, a window unknown or no sensor never stops a unit; a failed read of
+//heating-service stops nothing and sets nothing back (a WARN at the first failure, an INFO when it answers again).
+//Every unit is judged apart: one that fails neither stops nor cuts the others
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -178,7 +178,7 @@ public class WindowWatch {
                            final UnitStatus status, final WindowHold latest, final LocalDateTime now) {
         return switch (action) {
             case NONE -> Mono.empty();
-            case HOLD -> hold(unit, window, status, now);
+            case HOLD -> hold(unit, window, status, latest, now);
             case STOP_AGAIN -> Mono.fromRunnable(() -> log.info(
                     "Air conditioner {} is on while the window of {} holds it, switched off again", unit.id(),
                     unit.room().getValue()))
@@ -200,10 +200,12 @@ public class WindowWatch {
                 "The old stops by a window could not be deleted: {}", failure.toString())));
     }
 
-    //the row first, then the command: a stop whose command failed is sent again next minute, never forgotten
+    //the row first, then the command: a stop whose command failed is sent again next minute, never forgotten. The row
+    //keeps who had the unit (HAS-587), so that the restore hands it back to them - the rule's own only when it was
     private Mono<Void> hold(final AirConditioner unit, final RoomWindow window, final UnitStatus status,
-                            final LocalDateTime now) {
-        return repository.insert(unit.id(), window.openSince(), now, status)
+                            final WindowHold latest, final LocalDateTime now) {
+        return repository.insert(unit.id(), window.openSince(), now, status,
+                WindowHoldEvaluator.sourceBefore(stateStore.lastChange(unit.id()).orElse(null), latest))
             .doOnSuccess(done -> {
                 windowStates.held(unit.id(), now.plus(properties.restoreWithin()));
                 log.info("Air conditioner {} switched off: a window of {} open since {}", unit.id(),

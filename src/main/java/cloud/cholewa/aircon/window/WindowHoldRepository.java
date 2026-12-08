@@ -1,5 +1,6 @@
 package cloud.cholewa.aircon.window;
 
+import cloud.cholewa.aircon.state.ChangeSource;
 import cloud.cholewa.aircon.unit.FanSpeed;
 import cloud.cholewa.aircon.unit.Mode;
 import cloud.cholewa.aircon.unit.UnitStatus;
@@ -14,24 +15,24 @@ import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Optional;
 
-//The stops of the units by an open window (HAS-384, V5), a statement each. DISTINCT ON is PostgreSQL's - tested on a
-//PostgreSQL of Testcontainers
+//The stops of the units by an open window (HAS-384, V5; who had the unit before the stop - V11, HAS-587), a statement
+//each. DISTINCT ON is PostgreSQL's - tested on a PostgreSQL of Testcontainers
 @Repository
 @RequiredArgsConstructor
 public class WindowHoldRepository {
 
     private static final String LATEST = """
         SELECT DISTINCT ON (unit_id) id, unit_id, window_open_since, held_since, mode, target_temperature, fan_speed,
-               swing_vertical, swing_horizontal, quiet, turbo, sleep, closed_at, outcome
+               swing_vertical, swing_horizontal, quiet, turbo, sleep, source_before, closed_at, outcome
         FROM aircon_window_hold
         ORDER BY unit_id, id DESC
         """;
 
     private static final String INSERT = """
         INSERT INTO aircon_window_hold (unit_id, window_open_since, held_since, mode, target_temperature, fan_speed,
-                                        swing_vertical, swing_horizontal, quiet, turbo, sleep)
+                                        swing_vertical, swing_horizontal, quiet, turbo, sleep, source_before)
         VALUES (:unitId, :windowOpenSince, :heldSince, :mode, :targetTemperature, :fanSpeed, :swingVertical,
-                :swingHorizontal, :quiet, :turbo, :sleep)
+                :swingHorizontal, :quiet, :turbo, :sleep, :sourceBefore)
         """;
 
     private static final String CLOSE = """
@@ -51,9 +52,10 @@ public class WindowHoldRepository {
         return databaseClient.sql(LATEST).map(WindowHoldRepository::holdOf).all();
     }
 
-    //a new open stop; refused by the unique index while the unit has an open one
+    //a new open stop; refused by the unique index while the unit has an open one, and by the check of V11 for WINDOW as
+    //sourceBefore. sourceBefore null only as a row of an older release would be - read as the rule's
     public Mono<Void> insert(final long unitId, final LocalDateTime windowOpenSince, final LocalDateTime heldSince,
-                             final UnitStatus before) {
+                             final UnitStatus before, final ChangeSource sourceBefore) {
         DatabaseClient.GenericExecuteSpec spec = databaseClient.sql(INSERT)
             .bind("unitId", unitId)
             .bind("heldSince", heldSince);
@@ -67,6 +69,8 @@ public class WindowHoldRepository {
         spec = nullable(spec, "quiet", before.quiet(), Boolean.class);
         spec = nullable(spec, "turbo", before.turbo(), Boolean.class);
         spec = nullable(spec, "sleep", before.sleep(), Boolean.class);
+        spec = nullable(spec, "sourceBefore",
+            Optional.ofNullable(sourceBefore).map(ChangeSource::getValue).orElse(null), String.class);
         return spec.fetch().rowsUpdated().then();
     }
 
@@ -102,6 +106,7 @@ public class WindowHoldRepository {
                 row.get("sleep", Boolean.class),
                 null,
                 null),
+            text(row, "source_before").flatMap(ChangeSource::ofValue).orElse(null),
             row.get("closed_at", LocalDateTime.class),
             text(row, "outcome").flatMap(word -> Arrays.stream(HoldOutcome.values())
                 .filter(outcome -> outcome.getValue().equals(word)).findFirst()).orElse(null));

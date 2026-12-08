@@ -141,6 +141,14 @@ services needs `GRANT USAGE, CREATE ON SCHEMA public` before the first start, or
   on last, one row a source. Rehearsed the same way with 0.5.0.
 - `V7` (HAS-386): `aircon_rule`, the rule of a unit, one row a unit, its bounds repeated as checks. Rehearsed the same
   way with 0.6.0.
+- `V8` (HAS-390): `aircon_power_sample` (every sample of the two plugs, 30 days) and `aircon_power_day` (the energy of
+  a closed day, 730 days), with `aircon_power_cycle` (the manual power cycles of the indoor plug, 365 days).
+- `V9` (HAS-391): `aircon_filter`, the cleaning of the filter of a unit and the last step of the reminder told.
+- `V10` (HAS-467): `safety` added to the checks of `aircon_state_change` and `aircon_rule_run`. Rehearsed the same way
+  with 0.11.0.
+- `V11` (HAS-587): `source_before` of `aircon_window_hold` - who had the unit when the window stopped it (the source of
+  its last change, never `window`; empty in the rows written before it, read as the rule's). Rehearsed the same way with
+  0.13.0.
 
 # The availability monitor
 
@@ -151,15 +159,16 @@ read answered. A notification that fails changes nothing and is due again at the
 
 # The open windows
 
-Every minute (HAS-384) the rooms of `heating-service` (`GET /home/heating/rooms`, >= 1.20.0, k8s DNS) give the window of the
-room of every unit - judged there by the rule that holds the heaters: a window or door open for 3 min holds. A unit
-that is on in a room whose window holds is **switched off** (source `window`), what it was doing kept first in
-`aircon_window_hold`; once per opening - a unit a person switched on again with the window open is left alone.
-The windows closed within `aircon.window.restore-within` (1 h) of the stop **set it back as it was** (source
-`window`); later the unit stays off. A change of the remote, the dashboard or `safety` while it is held gives the restore up.
-A room heating-service does not know, `no sensor`, `unknown` or heating-service not answering **never stops a
-unit**, and never sets one back - the stop then waits, at most until `restore-within`. A command the unit did not
-take is sent again the next minute; a unit that does not answer is sent nothing until it answers again.
+Every minute (HAS-384) the rooms of `heating-service` (`GET /home/heating/rooms`, >= 1.20.0, k8s DNS) give the window of
+the room of every unit - judged there by the rule that holds the heaters: a window or door open for 3 min holds. A unit
+that is on in a room whose window holds is **switched off** (source `window`), what it was doing and who had it (the
+source of its last change - HAS-587) kept first in `aircon_window_hold`; once per opening - a unit a person switched on
+again with the window open is left alone. The windows closed within `aircon.window.restore-within` (1 h) of the stop
+**set it back as it was** (source `window`); later the unit stays off. A change of the remote, the dashboard or `safety`
+while it is held gives the restore up. A room heating-service does not know, `no sensor`, `unknown` or heating-service
+not answering **never stops a unit**, and never sets one back - the stop then waits, at most until `restore-within`. A
+command the unit did not take is sent again the next minute; a unit that does not answer is sent nothing until it
+answers again.
 
 # The empty house, a lost grid and the load shedding
 
@@ -211,5 +220,9 @@ nothing.
   not read: the protection holds while the heating of the house is off. No reading of the room, or heating-service not
   answering, does nothing.
 - **Keep below wins**: while it is on and the room is above its threshold, the heating asks for nothing.
-- A unit the window stopped and set back stays the rule's: the room warm again switches it off.
+- **A window that set a unit back hands it back to whoever had it before the stop** (HAS-587): a unit the rule switched
+  on stays the rule's - the room warm again switches it off; one a person switched on (the remote, the dashboard,
+  `safety`) stays the person's and is never switched off by the rule, nor one whose last change was its first read. A
+  second stop of a unit the window set back keeps what the first one kept; a stop kept before 0.14.0 reads as the
+  rule's.
 - Every command is logged in `aircon_rule_run`.

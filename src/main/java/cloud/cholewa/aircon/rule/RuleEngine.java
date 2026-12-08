@@ -9,6 +9,7 @@ import cloud.cholewa.aircon.registry.AirConditioner;
 import cloud.cholewa.aircon.registry.UnitRegistry;
 import cloud.cholewa.aircon.rule.RuleEvaluator.Action;
 import cloud.cholewa.aircon.rule.RuleEvaluator.Heating;
+import cloud.cholewa.aircon.rule.RuleEvaluator.History;
 import cloud.cholewa.aircon.state.ChangeSource;
 import cloud.cholewa.aircon.state.StateStore;
 import cloud.cholewa.aircon.unit.Mode;
@@ -16,6 +17,8 @@ import cloud.cholewa.aircon.window.HeatingRoom;
 import cloud.cholewa.aircon.window.RoomSchedules;
 import cloud.cholewa.aircon.window.RoomTemperatures;
 import cloud.cholewa.aircon.window.RoomWindow;
+import cloud.cholewa.aircon.window.WindowHold;
+import cloud.cholewa.aircon.window.WindowHoldRepository;
 import cloud.cholewa.aircon.window.WindowStates;
 import cloud.cholewa.commons.scheduling.ScheduledPass;
 import cloud.cholewa.home.model.RoomName;
@@ -44,7 +47,9 @@ import java.util.stream.Collectors;
 //after MAX_NOT_TAKEN in a row the rule pauses for that unit (one WARN) until it asks for nothing or a command is taken.
 //Since HAS-387 the frost protection: what the schedule of the room asks for, kept by RoomSchedules from the same read of
 //the window pass, against the same reading of the room. The house switch of heating-service is not read, so the
-//protection holds while the heating of the house is off too
+//protection holds while the heating of the house is off too.
+//Since HAS-587 the latest stop of every unit by a window (aircon_window_hold, one statement a pass after the rules - the
+//pool of 2 is shared with the window pass) tells the evaluator who had a unit the window set back
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -54,6 +59,7 @@ public class RuleEngine {
     static final int MAX_NOT_TAKEN = 3;
 
     private final RuleRepository repository;
+    private final WindowHoldRepository windowHolds;
     private final UnitRegistry unitRegistry;
     private final StateStore stateStore;
     private final RoomTemperatures roomTemperatures;
@@ -77,24 +83,36 @@ public class RuleEngine {
 
     Mono<Void> runOnce() {
         return Mono.justOrEmpty(unitRegistry.current())
-            .flatMap(units -> repository.findAll()
-                .collectList()
-                .flatMap(rules -> {
-                    final LocalDateTime now = LocalDateTime.now(clock);
-                    final Map<Long, AirConditioner> byId = units.stream()
-                        .collect(Collectors.toMap(AirConditioner::id, Function.identity()));
-                    final List<AirconRule> registered = rules.stream()
-                        .filter(rule -> byId.containsKey(rule.unitId()))
-                        .toList();
-                    return Flux.fromIterable(registered)
-                        .concatMap(rule -> judge(rule, byId.get(rule.unitId()), now))
-                        .then();
-                }))
+            .flatMap(this::judgeAll)
             .onErrorResume(failure -> Mono.fromRunnable(() -> log.error("The pass of the rules failed: {}",
                 failure.toString())));
     }
 
-    private Mono<Void> judge(final AirconRule rule, final AirConditioner unit, final LocalDateTime now) {
+    //the rules, then the latest stops by a window - one after the other, never two connections of the pass at once
+    private Mono<Void> judgeAll(final List<AirConditioner> units) {
+        return repository.findAll()
+            .collectList()
+            .zipWhen(rules -> latestHolds())
+            .flatMap(read -> judgeRules(units, read.getT1(), read.getT2()));
+    }
+
+    private Mono<Map<Long, WindowHold>> latestHolds() {
+        return windowHolds.latest().collectMap(WindowHold::unitId, Function.identity());
+    }
+
+    private Mono<Void> judgeRules(final List<AirConditioner> units, final List<AirconRule> rules,
+                                  final Map<Long, WindowHold> holds) {
+        final LocalDateTime now = LocalDateTime.now(clock);
+        final Map<Long, AirConditioner> byId = units.stream()
+            .collect(Collectors.toMap(AirConditioner::id, Function.identity()));
+        return Flux.fromIterable(rules)
+            .filter(rule -> byId.containsKey(rule.unitId()))
+            .concatMap(rule -> judge(rule, byId.get(rule.unitId()), holds.get(rule.unitId()), now))
+            .then();
+    }
+
+    private Mono<Void> judge(final AirconRule rule, final AirConditioner unit, final WindowHold latestHold,
+                             final LocalDateTime now) {
         return Mono.defer(() -> {
             final String room = Optional.ofNullable(unit.room()).map(RoomName::getValue).orElse(null);
             final Double temperature = roomTemperatures.of(room)
@@ -106,8 +124,9 @@ public class RuleEngine {
             final Heating heating = roomSchedules.of(room)
                 .map(schedule -> new Heating(schedule.scheduledTemperature()))
                 .orElse(null);
+            final History history = new History(stateStore.lastChange(unit.id()).orElse(null), latestHold);
             final Action action = RuleEvaluator.decide(rule, stateStore.of(unit.id()).orElse(null), temperature, heating,
-                stateStore.lastChange(unit.id()).orElse(null), heldOff, now, properties);
+                history, heldOff, now, properties);
             return act(action, rule, unit, temperature, heating);
         }).onErrorResume(failure -> Mono.fromRunnable(() -> log.warn(
             "The rule of air conditioner {} could not be acted on: {}", unit.id(), failure.getMessage())));

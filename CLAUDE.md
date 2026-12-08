@@ -1,13 +1,14 @@
 # aircon-service
 
-The air conditioners of the house (epic HAS-376): five Gree indoor units over their local protocol -
-state, commands and the rules of the house (open windows, 22 °C minimum in cooling, sanctum below
-25 °C, the empty house, a lost grid, run hours). Scaffolded by HAS-380 with the units of the
-registry and the driver; the state of every unit since HAS-381; the commands and the guard of 22 °C since HAS-382;
-the availability monitor since HAS-383; the open windows since HAS-384; the empty house and a lost grid since HAS-385; the rule per unit since HAS-386; the frost
-protection by schedule since HAS-387; the draw of the plugs and the power cycle since HAS-390; the run hours and the
-filter reminder since HAS-391; the command source `safety` (safety-service at a fire alarm) since HAS-467; the units kept off
-during the load shedding of energy-service since HAS-526.
+The air conditioners of the house (epic HAS-376): five Gree indoor units over their local protocol - state, commands and
+the rules of the house (open windows, 22 °C minimum in cooling, sanctum below 25 °C, the empty house, a lost grid, run
+hours). Scaffolded by HAS-380 with the units of the registry and the driver; the state of every unit since HAS-381; the
+commands and the guard of 22 °C since HAS-382; the availability monitor since HAS-383; the open windows since HAS-384;
+the empty house and a lost grid since HAS-385; the rule per unit since HAS-386; the frost protection by schedule since
+HAS-387; the draw of the plugs and the power cycle since HAS-390; the run hours and the filter reminder since HAS-391;
+the command source `safety` (safety-service at a fire alarm) since HAS-467; the units kept off during the load shedding
+of energy-service since HAS-526; a window restore that hands the unit back to whoever had it before the stop since
+HAS-587.
 
 Part of the smart-home-automation-system organization — org-wide conventions, the
 repository map and working rules come from the workspace-level context
@@ -28,7 +29,7 @@ IntelliJ.
   and the load shedding (HAS-385, HAS-526), the units themselves
   (UDP 7000) and the two plugs that feed them over HTTP (shelly-client, every 30 s - HAS-390).
 - Uses libraries: `cholewa-commons` 2.0.0 (the pooled `ConnectionFactory`, the required
-  properties, the scheduler pool and `ScheduledPass`, the error contract), `smart-home-sdk` 1.27.0
+  properties, the scheduler pool and `ScheduledPass`, the error contract), `smart-home-sdk` 1.30.0
   (`DeviceKind.AIR_CONDITIONER`, `GreeBinding`; the registry is read by `?kind=`, so the kinds added since 1.18.0 changed nothing), `shelly-client` 2.7.0 **with its beans on**
   (`Switch.GetStatus` / `Switch.Set` of the indoor plug, `PM1.GetStatus` of the meter of sanctum - HAS-390; pinned by
   `AirconServiceApplicationTest`).
@@ -115,15 +116,18 @@ firmware `362001065279+U-WB05RT13V1.45.bin`, `ver V3.4.M`, mid 10001:
   event loop; the lock per address is taken there too.
 - **`database-password` and `rabbitmq-password` have no default**: `cholewa.required-properties` refuses the start
   before the first bean.
-- **`V1` is an empty baseline** (only a comment): Flyway applies it and writes its history table,
-  so the start has no `No migrations found` WARN and proves the grant. **`V2`** (HAS-381) creates the two
-  tables of the state; rehearsed with the released 0.1.0 image on a throwaway PostgreSQL both ways (0.1.0 starts
-  over V2 - Flyway ignores a future migration). **`V3`** (HAS-382) adds `minimum-restored` to the check of the history;
-  rehearsed the same way (0.2.0 starts over V3). **`V4`** (HAS-383) creates `aircon_availability_alert`; rehearsed
-  the same way with 0.3.0. **`V5`** (HAS-384) creates `aircon_window_hold`; rehearsed the same way with 0.4.0 (0.4.0 starts over V5). **`V6`** (HAS-385)
+- **`V1` is an empty baseline** (only a comment): Flyway applies it and writes its history table, so the start has no
+  `No migrations found` WARN and proves the grant. **`V2`** (HAS-381) creates the two tables of the state; rehearsed
+  with the released 0.1.0 image on a throwaway PostgreSQL both ways (0.1.0 starts over V2 - Flyway ignores a future
+  migration). **`V3`** (HAS-382) adds `minimum-restored` to the check of the history; rehearsed the same way (0.2.0
+  starts over V3). **`V4`** (HAS-383) creates `aircon_availability_alert`; rehearsed the same way with 0.3.0. **`V5`**
+  (HAS-384) creates `aircon_window_hold`; rehearsed the same way with 0.4.0 (0.4.0 starts over V5). **`V6`** (HAS-385)
   creates `aircon_rule_run`; rehearsed the same way with 0.5.0 (0.5.0 starts over V6). **`V7`** (HAS-386) creates
-  `aircon_rule`; rehearsed the same way with 0.6.0 (0.6.0 starts over V7). **`V10`** (HAS-467) adds `safety` to the checks
-  of `aircon_state_change` and `aircon_rule_run`; rehearsed the same way with 0.11.0 (0.11.0 starts over V10).
+  `aircon_rule`; rehearsed the same way with 0.6.0 (0.6.0 starts over V7). **`V10`** (HAS-467) adds `safety` to the
+  checks of `aircon_state_change` and `aircon_rule_run`; rehearsed the same way with 0.11.0 (0.11.0 starts over V10).
+  **`V11`** (HAS-587) adds `source_before` to `aircon_window_hold` (nullable, the check of the known sources without
+  `window`); rehearsed the same way with 0.13.0 (0.13.0 starts over V11 and writes its stops without a source - read as
+  the rule's).
 - **Scheduling is off under `test`** (`SchedulingConfig`, `@Profile("!test")`): the registry pass
   is wrapped in `ScheduledPass.bounded` (2 min, below its 5 min delay), the state pass too (25 s, below its 30 s),
   the availability monitor, the window pass, the automation and the rules (55 s, below their minute); the scheduler has the pool
@@ -139,22 +143,25 @@ firmware `362001065279+U-WB05RT13V1.45.bin`, `ver V3.4.M`, mid 10001:
   back, one removed from the registry is forgotten without a word. The table changes only after the broker took the
   message (confirms and returns of the publisher); a publish is cut off after 30 s and neither fails nor stalls the pass
   (bounded at 55 s). `unreachableSince` is in the reads.
-- **The open windows** (HAS-384, `window/`): **heating-service judges the window, this service never does** - one rule of
-  the windows (3 min) for the heaters and the units, no third copy of the sensors. `WindowHoldEvaluator` (pure) decides per
-  unit every minute against its latest row of `aircon_window_hold` (`V5`): a window that holds stops a unit known to be on -
-  the row first (what it was doing), then `power: false` through `CommandService` with `source=window`; **once per
-  opening** (the `openSince` of heating-service is stored - a person who switches the unit on again with the window open is
-  not fought; `openSince` is kept to the microsecond, as the column, or a stop read back would be a new opening); a
-  command not taken is sent again next minute (`STOP_AGAIN`), never to a unit that does not answer (`reachable: false`). The windows `closed` within
-  `aircon.window.restore-within` (PT1H) send the state back (`restoreOf`, `power: true`, the display left alone); later the
-  stop `expired`. **A change by anybody but the window since the stop** (`StateStore.lastChange` - the remote, the
-  dashboard, a rule; `window` and `first-read` are nobody) gives the restore up (`cancelled`); a restore the rules refuse is
-  `refused`, one the unit did not answer is tried again. `unknown`, `no sensor`, a room heating-service does not answer and
-  a failed read never stop and never set back (the stop waits, at most until `restore-within`). `WindowStates` holds what
-  the reads answer as `window` - forgotten on a failed read. A stop that ended is deleted after 90 days (`KEPT`), with
-  every pass. Known and left: with two windows open, the close of the older moves `openSince` and looks like a new
-  opening (owner 2026-11-07). The DoD test was moved to the office: sanctum has no window
-  sensor (heating-service answers `no sensor`, 2026-11-07).
+- **The open windows** (HAS-384, `window/`): **heating-service judges the window, this service never does** - one rule
+  of the windows (3 min) for the heaters and the units, no third copy of the sensors. `WindowHoldEvaluator` (pure)
+  decides per unit every minute against its latest row of `aircon_window_hold` (`V5`): a window that holds stops a unit
+  known to be on - the row first (what it was doing), then `power: false` through `CommandService` with `source=window`;
+  **once per opening** (the `openSince` of heating-service is stored - a person who switches the unit on again with the
+  window open is not fought; `openSince` is kept to the microsecond, as the column, or a stop read back would be a new
+  opening); a command not taken is sent again next minute (`STOP_AGAIN`), never to a unit that does not answer
+  (`reachable: false`). The windows `closed` within `aircon.window.restore-within` (PT1H) send the state back
+  (`restoreOf`, `power: true`, the display left alone); later the stop `expired`. **A change by anybody but the window
+  since the stop** (`StateStore.lastChange` - the remote, the dashboard, a rule; `window` and `first-read` are nobody)
+  gives the restore up (`cancelled`); **the stop keeps who had the unit** (HAS-587, `source_before` of `V11`,
+  `WindowHoldEvaluator.sourceBefore`): the source of `StateStore.lastChange` at the stop - `first-read` when it is not
+  known (nobody's), and for a unit the window set back the source the stop before kept (never `window`; empty when that
+  one kept none); a restore the rules refuse is `refused`, one the unit did not answer is tried again. `unknown`, `no
+  sensor`, a room heating-service does not answer and a failed read never stop and never set back (the stop waits, at
+  most until `restore-within`). `WindowStates` holds what the reads answer as `window` - forgotten on a failed read. A
+  stop that ended is deleted after 90 days (`KEPT`), with every pass. Known and left: with two windows open, the close
+  of the older moves `openSince` and looks like a new opening (owner 2026-11-07). The DoD test was moved to the office:
+  sanctum has no window sensor (heating-service answers `no sensor`, 2026-11-07).
 - **The empty house and a lost grid** (HAS-385, `automation/`): `AutomationWatch` every minute reads presence-service and
   energy-service at once (10 s each; failed or slow is not known, **not known never acts**), `AutomationEvaluator` (pure)
   decides. Nobody at home for `aircon.empty-house.after` (PT10M) switches off the units on in `cool`, `dry`, `fan` or `auto`
@@ -202,24 +209,33 @@ firmware `362001065279+U-WB05RT13V1.45.bin`, `ver V3.4.M`, mid 10001:
   (pure): **the room from heating-service only** (`RoomTemperatures`, written by the window pass - one read of
   heating-service a minute) **while not older than `aircon.rule.fresh-for` (PT3H)**, never the sensor of the unit (owner
   2026-11-07: it reads 2-7 C low in sanctum; the Plus H&T reports on a change and every two hours, so 30 min would
-  discard it); above the threshold - cool at the target unless cooling, `source=rule`; below threshold - hysteresis - off,
-  only while the unit's last change is the rule's and it is on. Nothing within `manual-hold` (PT30M) of a change by the
-  remote, the dashboard or `safety` (HAS-467), nothing for a unit not answering or not read, no cooling while the grid is lost or the window
-  of its room holds (the off still goes). **The last change of every unit is restored from `aircon_state_change` at a
-  start** (`AirconStateRepository.lastChanges`), so the rule knows after a restart which unit it switched on - and the
-  window which unit a person changed. **Heat by schedule is a frost protection** (HAS-387, owner 2026-11-08: the
-  comfort is switched on by hand): what the schedule of the room asks for now (`RoomSchedules`, written by the window pass
-  from `heaters[].scheduledTemperature` - the most any heater asks for; a room of the read without a schedule is known as
-  such, a failed read makes every room not known) against the same reading of the room as keep below. The room below the
-  schedule by more than `FROST_BAND` (1 C) - power on in heat **without a target** (the unit keeps the 21 C of the owner),
-  unless the unit heats already, whoever switched it on; the room at the schedule, or no schedule - off, only a unit the
-  rule switched on **in heat** (keep below switches off only one **in cool**) and only after `heat-min-run` (PT30M) since
-  that change; a unit the rule switched off rests `heat-min-off` (PT10M). The house switch of heating-service is not read
-  (the first version of HAS-387, 0.8.0, read it and heated at the schedule from 16 C - replaced in 0.9.0). Keep below wins
-  while the room is above its threshold. Not known never acts. A last change of `window` (the restore of a stop) leaves a unit the rule's, as `rule` does. Commands through `RuleCommands`;
-  after `MAX_NOT_TAKEN` (3) commands in a row the unit did not take (`CommandOutcomes.lastCommandConfirmed`) the rule
-  pauses for it with one WARN, until it asks for nothing or a command is taken (in memory). A target the rule lowers on a
-  unit a person switched on makes the unit the rule's - it may switch it off later (keeping the room below, accepted).
+  discard it); above the threshold - cool at the target unless cooling, `source=rule`; below threshold - hysteresis -
+  off, only while the unit's last change is the rule's and it is on. Nothing within `manual-hold` (PT30M) of a change by
+  the remote, the dashboard or `safety` (HAS-467), nothing for a unit not answering or not read, no cooling while the
+  grid is lost or the window of its room holds (the off still goes). **The last change of every unit is restored from
+  `aircon_state_change` at a start** (`AirconStateRepository.lastChanges`), so the rule knows after a restart which unit
+  it switched on - and the window which unit a person changed. **Heat by schedule is a frost protection** (HAS-387,
+  owner 2026-11-08: the comfort is switched on by hand): what the schedule of the room asks for now (`RoomSchedules`,
+  written by the window pass from `heaters[].scheduledTemperature` - the most any heater asks for; a room of the read
+  without a schedule is known as such, a failed read makes every room not known) against the same reading of the room as
+  keep below. The room below the schedule by more than `FROST_BAND` (1 C) - power on in heat **without a target** (the
+  unit keeps the 21 C of the owner), unless the unit heats already, whoever switched it on; the room at the schedule, or
+  no schedule - off, only a unit the rule switched on **in heat** (keep below switches off only one **in cool**) and
+  only after `heat-min-run` (PT30M) since that change; a unit the rule switched off rests `heat-min-off` (PT10M). The
+  house switch of heating-service is not read (the first version of HAS-387, 0.8.0, read it and heated at the schedule
+  from 16 C - replaced in 0.9.0). Keep below wins while the room is above its threshold. Not known never acts. **A last
+  change of `window` (the restore of a stop) hands the unit back to whoever had it before the stop** (HAS-587,
+  `RuleEvaluator.owner`): the `source_before` of the latest stop of the unit - `RuleEngine` reads the latest stop of
+  every unit in one statement a pass, after the rules (`WindowHoldRepository.latest`, the pool of 2 shared with the
+  window pass). `rule` - still the rule's (the room warm again switches it off); a person, `safety`, `minimum-restored`
+  or `first-read` - not the rule's, never switched off by it (seen on 2026-12-05: sanctum heated from the dashboard,
+  stopped by its door, set back and switched off 31 min later by the frost protection - the shortcut of 0.9.0-0.13.0,
+  which took every restore as the rule's). A stop kept before `V11`, or no stop kept, reads as the rule's.
+  `heat-min-run` counts from the restore; a person's change after it makes the unit theirs as before. Commands through
+  `RuleCommands`; after `MAX_NOT_TAKEN` (3) commands in a row the unit did not take
+  (`CommandOutcomes.lastCommandConfirmed`) the rule pauses for it with one WARN, until it asks for nothing or a command
+  is taken (in memory). A target the rule lowers on a unit a person switched on makes the unit the rule's - it may
+  switch it off later (keeping the room below, accepted).
 - **The plugs that feed the units** (HAS-390, `power/`): not devices of the registry - `aircon.plugs.indoor` (the Plus
   Plug S of office, livia, tobi and bedroom, `switch` 0, the emergency switch of the owner) and `aircon.plugs.sanctum`
   (the PM Mini Gen3, `pm1` 0 - a meter, never switched), their addresses from the manifest (`plug-indoor-address`,
